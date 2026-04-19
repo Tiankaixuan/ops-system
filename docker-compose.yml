@@ -1,0 +1,211 @@
+###############################################################################
+# Unified Monitoring & Alerting Platform — Docker Compose
+# Stack: NetBox, PostgreSQL, Redis, Prometheus, Alertmanager, Grafana,
+#         Loki, Alloy, FastAPI (app)
+###############################################################################
+
+version: "3.8"
+
+volumes:
+  pg_data:
+  redis_data:
+  netbox_media:
+  prometheus_data:
+  alertmanager_data:
+  grafana_data:
+  loki_data:
+  fastapi_data:
+
+networks:
+  monitor_net:
+    driver: bridge
+
+services:
+  # ── PostgreSQL ────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: monitor
+      POSTGRES_PASSWORD: monitor_pass
+      POSTGRES_DB: monitor_db
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - monitor_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U monitor"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Redis ─────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    networks:
+      - monitor_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── NetBox ────────────────────────────────────────────────────────────────
+  netbox:
+    image: netboxcommunity/netbox:v4.1
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      SUPERUSER_NAME: admin
+      SUPERUSER_PASSWORD: admin123
+      SUPERUSER_EMAIL: admin@example.com
+      ALLOWED_HOSTS: "*"
+      DB_NAME: netbox
+      DB_USER: monitor
+      DB_PASSWORD: monitor_pass
+      DB_HOST: postgres
+      DB_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      SECRET_KEY: "change-me-in-production-please"
+    volumes:
+      - netbox_media:/opt/netbox/netbox/media
+    ports:
+      - "8000:8080"
+    networks:
+      - monitor_net
+
+  # ── Prometheus ────────────────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.enable-lifecycle"
+      - "--web.enable-admin-api"
+    volumes:
+      - ./configs/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./configs/prometheus/rules:/etc/prometheus/rules:ro
+      - ./configs/prometheus/file_sd:/etc/prometheus/file_sd
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - monitor_net
+
+  # ── Alertmanager ──────────────────────────────────────────────────────────
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+    volumes:
+      - ./configs/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    ports:
+      - "9093:9093"
+    networks:
+      - monitor_net
+
+  # ── Grafana ───────────────────────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:10.4.1
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+      - loki
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin123
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./configs/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./configs/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    networks:
+      - monitor_net
+
+  # ── Loki ──────────────────────────────────────────────────────────────────
+  loki:
+    image: grafana/loki:3.0.0
+    restart: unless-stopped
+    command: -config.file=/etc/loki/loki-config.yml
+    volumes:
+      - ./configs/loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki_data:/loki
+    ports:
+      - "3100:3100"
+    networks:
+      - monitor_net
+
+  # ── Alloy (log agent — runs on control node for demo) ─────────────────────
+  alloy:
+    image: grafana/alloy:v1.0.0
+    restart: unless-stopped
+    depends_on:
+      - loki
+    volumes:
+      - ./configs/alloy/alloy-config.river:/etc/alloy/config.river:ro
+      - /var/log:/var/log:ro
+    command: run --server.http.listen-addr=0.0.0.0:12345 /etc/alloy/config.river
+    ports:
+      - "12345:12345"
+    networks:
+      - monitor_net
+
+  # ── node_exporter (for demo targets) ──────────────────────────────────────
+  node-exporter:
+    image: prom/node-exporter:v1.7.0
+    restart: unless-stopped
+    command:
+      - "--path.rootfs=/host"
+      - "--web.listen-address=:9100"
+    volumes:
+      - /:/host:ro,rslave
+    ports:
+      - "9100:9100"
+    networks:
+      - monitor_net
+
+  # ── FastAPI Application ──────────────────────────────────────────────────
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      netbox:
+        condition: service_started
+    environment:
+      DATABASE_URL: "postgresql+asyncpg://monitor:monitor_pass@postgres:5432/monitor_db"
+      REDIS_URL: "redis://redis:6379/0"
+      NETBOX_URL: "http://netbox:8080"
+      NETBOX_TOKEN: ""
+      PROMETHEUS_FILE_SD_DIR: "/app/configs/prometheus/file_sd"
+      ALERTMANAGER_WEBHOOK_SECRET: "webhook-secret-change-me"
+      RUNBOOK_SCRIPTS_DIR: "/app/runbooks"
+    volumes:
+      - ./app:/app/app:ro
+      - ./runbooks:/app/runbooks:ro
+      - ./configs/prometheus/file_sd:/app/configs/prometheus/file_sd
+    ports:
+      - "8080:8080"
+    networks:
+      - monitor_net
+    command: >
+      uvicorn app.main:app --host 0.0.0.0 --port 8080 --reload

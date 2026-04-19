@@ -1,0 +1,14 @@
+[
+  {
+    "targets": ["node-exporter:9100"],
+    "labels": {
+      "device": "ops-core",
+      "site": "lab",
+      "rack": "rack-01",
+      "service": "monitoring",
+      "env": "lab",
+      "owner": "platform-team",
+      "criticality": "P1"
+    }
+  }
+]

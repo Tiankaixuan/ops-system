@@ -1,0 +1,92 @@
+groups:
+  - name: host_alerts
+    rules:
+      # Instance down
+      - alert: InstanceDown
+        expr: up == 0
+        for: 2m
+        labels:
+          alert_class: availability
+          severity: critical
+        annotations:
+          summary: "Instance {{ $labels.instance }} is down"
+          description: "{{ $labels.device }} on {{ $labels.site }} has been down for more than 2 minutes."
+
+      # High CPU usage
+      - alert: HighCpuUsage
+        expr: 100 - (avg by(instance, device, site) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85
+        for: 5m
+        labels:
+          alert_class: resource
+          severity: warning
+        annotations:
+          summary: "High CPU usage on {{ $labels.device }}"
+          description: "CPU usage is above 85% for more than 5 minutes."
+
+      # High memory usage
+      - alert: HighMemoryUsage
+        expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 > 90
+        for: 5m
+        labels:
+          alert_class: resource
+          severity: warning
+        annotations:
+          summary: "High memory usage on {{ $labels.device }}"
+          description: "Memory usage is above 90% for more than 5 minutes."
+
+      # Disk space running low
+      - alert: DiskSpaceLow
+        expr: (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"}) * 100 > 85
+        for: 5m
+        labels:
+          alert_class: resource
+          severity: warning
+        annotations:
+          summary: "Disk space low on {{ $labels.device }}"
+          description: "Filesystem {{ $labels.mountpoint }} is {{ $value | printf \"%.1f\" }}% full."
+
+      # Disk will fill in 24 hours
+      - alert: DiskWillFillIn24Hours
+        expr: predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"}[6h], 24*3600) < 0
+        for: 30m
+        labels:
+          alert_class: resource
+          severity: warning
+        annotations:
+          summary: "Disk will fill within 24h on {{ $labels.device }}"
+          description: "Filesystem {{ $labels.mountpoint }} is predicted to run out of space within 24 hours."
+
+  - name: service_alerts
+    rules:
+      # node_exporter down
+      - alert: NodeExporterDown
+        expr: up{job="node"} == 0
+        for: 2m
+        labels:
+          alert_class: availability
+          severity: critical
+        annotations:
+          summary: "node_exporter on {{ $labels.device }} is unreachable"
+          description: "Prometheus cannot scrape node_exporter from {{ $labels.instance }}."
+
+      # High load average
+      - alert: HighLoadAverage
+        expr: node_load15 / count without(cpu) (node_cpu_seconds_total{mode="idle"}) > 2
+        for: 10m
+        labels:
+          alert_class: resource
+          severity: warning
+        annotations:
+          summary: "High 15m load average on {{ $labels.device }}"
+          description: "15-minute load average per CPU core exceeds 2."
+
+      # Too many zombie processes
+      - alert: ZombieProcesses
+        expr: node_processes_state{state="Z"} > 10
+        for: 5m
+        labels:
+          alert_class: resource
+          severity: warning
+        annotations:
+          summary: "Too many zombie processes on {{ $labels.device }}"
+          description: "{{ $value }} zombie processes detected."

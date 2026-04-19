@@ -1,0 +1,55 @@
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: ""
+  smtp_from: ""
+
+route:
+  receiver: "default"
+  group_by: ["alertname", "site", "service", "device"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # Critical alerts → FastAPI + external
+    - match:
+        severity: critical
+      receiver: "fastapi-webhook"
+      continue: true
+
+    # Warning alerts → FastAPI only
+    - match:
+        severity: warning
+      receiver: "fastapi-webhook"
+
+    # InstanceDown → also suppress resource alerts on same device
+    - match:
+        alertname: InstanceDown
+      receiver: "fastapi-webhook"
+      continue: true
+
+inhibit_rules:
+  # InstanceDown suppresses resource alerts on same device
+  - source_match:
+      alertname: InstanceDown
+    target_match_re:
+      alert_class: "resource"
+    equal: ["device", "site"]
+
+  # Critical suppresses warning for same alert on same device
+  - source_match:
+      severity: critical
+    target_match:
+      severity: warning
+    equal: ["alertname", "device"]
+
+receivers:
+  - name: "default"
+    # no receiver configured — alerts go to /dev/null
+
+  - name: "fastapi-webhook"
+    webhook_configs:
+      - url: "http://app:8080/hooks/alertmanager"
+        send_resolved: true
+        http_config:
+          authorization:
+            credentials: "webhook-secret-change-me"

@@ -1,0 +1,44 @@
+// Alloy log collection configuration
+// Reads syslog and application logs, forwards to Loki
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+
+// System syslog
+loki.source.syslog "syslog" {
+  listener {
+    address  = "0.0.0.0:1514"
+    protocol = "tcp"
+    labels   = {
+      job      = "syslog",
+      site     = "lab",
+      device   = "ops-core",
+      env      = "lab",
+    }
+  }
+  forward_to = [loki.write.default.receiver]
+}
+
+// System journal (if available)
+loki.source.journal "journal" {
+  forward_to = [loki.write.default.receiver]
+  labels = {
+    job    = "journal",
+    site   = "lab",
+    device = "ops-core",
+    env    = "lab",
+  }
+}
+
+// Application log files
+loki.source.file "app_logs" {
+  targets = [
+    {__path__ = "/var/log/syslog", job = "syslog-file", site = "lab", device = "ops-core", env = "lab"},
+    {__path__ = "/var/log/auth.log", job = "auth", site = "lab", device = "ops-core", env = "lab"},
+    {__path__ = "/var/log/kern.log", job = "kern", site = "lab", device = "ops-core", env = "lab"},
+  ]
+  forward_to = [loki.write.default.receiver]
+}

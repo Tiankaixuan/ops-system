@@ -1,0 +1,51 @@
+# Dependencies
+node_modules/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Environment
+.env
+*.env.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker volumes (runtime data)
+postgres_data/
+redis_data/
+netbox_media/
+prometheus_data/
+alertmanager_data/
+grafana_data/
+loki_data/
+
+# Test artifacts
+/test_file_sd/
+*.db
+/tmp/
+
+# Logs
+*.log
+
+# Python
+.venv/
+venv/
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Backups
+*_backup_*.tar.gz
+*_backup_*.sql
